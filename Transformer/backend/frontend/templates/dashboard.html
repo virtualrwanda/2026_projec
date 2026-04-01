@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Transformer Fault Detection</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .animate-pulse-slow { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    </style>
+</head>
+<body class="bg-gray-50">
+    {% include "components/header.html" %}
+    
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div class="mb-8">
+            <h1 class="text-3xl font-bold text-gray-900">Live Monitoring Dashboard</h1>
+            <p class="text-gray-600 mt-2">Real-time transformer health monitoring and fault detection</p>
+        </div>
+
+        <!-- Current Status Card -->
+        <div class="bg-white rounded-xl shadow-lg p-6 mb-8">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-xl font-bold">Current Transformer Status</h2>
+                <div class="flex items-center gap-2">
+                    <div class="w-2 h-2 bg-green-500 rounded-full animate-pulse-slow"></div>
+                    <span class="text-sm text-gray-600">Live Updates (5s)</span>
+                </div>
+            </div>
+            <div id="statusCard" class="text-center p-8 rounded-lg transition-all duration-300">
+                <div class="text-6xl mb-4" id="statusIcon">
+                    <i class="fas fa-sync fa-spin text-gray-400"></i>
+                </div>
+                <h3 class="text-2xl font-bold mb-2" id="statusText">Loading...</h3>
+                <p class="text-gray-600" id="confidenceText"></p>
+                <div class="mt-4" id="severityBadge"></div>
+            </div>
+        </div>
+
+        <!-- Key Metrics -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+            <div class="bg-white rounded-xl shadow-lg p-4">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-gray-500 text-sm">Temperature</span>
+                    <i class="fas fa-thermometer-half text-red-500"></i>
+                </div>
+                <div class="text-2xl font-bold" id="tempMetric">--°C</div>
+            </div>
+            <div class="bg-white rounded-xl shadow-lg p-4">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-gray-500 text-sm">Vibration</span>
+                    <i class="fas fa-waveform text-blue-500"></i>
+                </div>
+                <div class="text-2xl font-bold" id="vibMetric">-- g</div>
+            </div>
+            <div class="bg-white rounded-xl shadow-lg p-4">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-gray-500 text-sm">THD Current</span>
+                    <i class="fas fa-chart-line text-purple-500"></i>
+                </div>
+                <div class="text-2xl font-bold" id="thdMetric">--%</div>
+            </div>
+            <div class="bg-white rounded-xl shadow-lg p-4">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-gray-500 text-sm">H₂ Concentration</span>
+                    <i class="fas fa-flask text-green-500"></i>
+                </div>
+                <div class="text-2xl font-bold" id="h2Metric">-- ppm</div>
+            </div>
+        </div>
+
+        <!-- Charts -->
+        <div class="grid lg:grid-cols-2 gap-8">
+            <div class="bg-white rounded-xl shadow-lg p-6">
+                <h3 class="text-lg font-bold mb-4">Fault Probability Distribution</h3>
+                <canvas id="probabilityChart" height="300"></canvas>
+            </div>
+            <div class="bg-white rounded-xl shadow-lg p-6">
+                <h3 class="text-lg font-bold mb-4">Top Contributing Features</h3>
+                <div id="featureList" class="space-y-3">
+                    <div class="text-center text-gray-500">Loading features...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% include "components/footer.html" %}
+
+    <script>
+        let probabilityChart;
+        
+        document.addEventListener('DOMContentLoaded', () => {
+            const ctx = document.getElementById('probabilityChart').getContext('2d');
+            probabilityChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Normal', 'Overheating', 'Winding Fault', 'Insulation Degradation', 'Core Fault', 'Partial Discharge'],
+                    datasets: [{
+                        label: 'Probability (%)',
+                        data: [0, 0, 0, 0, 0, 0],
+                        backgroundColor: 'rgba(99, 102, 241, 0.6)',
+                        borderColor: 'rgb(99, 102, 241)',
+                        borderWidth: 2
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: { y: { beginAtZero: true, max: 100 } }
+                }
+            });
+            updateData();
+            setInterval(updateData, 5000);
+        });
+        
+        async function updateData() {
+            try {
+                const response = await fetch('/api/random-sample');
+                const data = await response.json();
+                updateStatusCard(data);
+                updateMetrics(data.features);
+                updateChart(data.all_probabilities);
+                updateFeatureImportance(data.top_features);
+            } catch (error) {
+                console.error('Error:', error);
+            }
+        }
+        
+        function updateStatusCard(data) {
+            const statusIcon = document.getElementById('statusIcon');
+            const statusText = document.getElementById('statusText');
+            const confidenceText = document.getElementById('confidenceText');
+            const statusCard = document.getElementById('statusCard');
+            
+            const prediction = data.prediction;
+            let iconClass = 'fas fa-check-circle text-green-500';
+            let bgClass = 'bg-green-50';
+            
+            if (prediction !== 'Normal') {
+                if (data.severity === 'critical') {
+                    iconClass = 'fas fa-bell text-red-500';
+                    bgClass = 'bg-red-50';
+                } else if (data.severity === 'high') {
+                    iconClass = 'fas fa-exclamation-triangle text-orange-500';
+                    bgClass = 'bg-orange-50';
+                } else {
+                    iconClass = 'fas fa-exclamation-triangle text-yellow-500';
+                    bgClass = 'bg-yellow-50';
+                }
+            }
+            
+            statusIcon.innerHTML = `<i class="${iconClass} text-6xl"></i>`;
+            statusCard.className = `text-center p-8 rounded-lg ${bgClass}`;
+            statusText.textContent = prediction;
+            confidenceText.textContent = `Confidence: ${data.probability}%`;
+        }
+        
+        function updateMetrics(features) {
+            if (features.Temperature_C) document.getElementById('tempMetric').textContent = `${features.Temperature_C.toFixed(1)}°C`;
+            if (features.Vibration_g) document.getElementById('vibMetric').textContent = `${features.Vibration_g.toFixed(2)} g`;
+            if (features.THD_Current_pct) document.getElementById('thdMetric').textContent = `${features.THD_Current_pct.toFixed(2)}%`;
+            if (features.H2_ppm) document.getElementById('h2Metric').textContent = `${features.H2_ppm.toFixed(0)} ppm`;
+        }
+        
+        function updateChart(probabilities) {
+            const labels = ['Normal', 'Overheating', 'Winding Fault', 'Insulation Degradation', 'Core Fault', 'Partial Discharge'];
+            const data = labels.map(label => probabilities[label] || 0);
+            probabilityChart.data.datasets[0].data = data;
+            probabilityChart.update();
+        }
+        
+        function updateFeatureImportance(topFeatures) {
+            const featureList = document.getElementById('featureList');
+            if (!topFeatures || topFeatures.length === 0) {
+                featureList.innerHTML = '<div class="text-center text-gray-500">No data available</div>';
+                return;
+            }
+            
+            let html = '';
+            topFeatures.forEach(([feature, importance]) => {
+                const percentage = (importance * 100).toFixed(1);
+                html += `
+                    <div>
+                        <div class="flex justify-between text-sm mb-1">
+                            <span class="font-medium">${feature.replace(/_/g, ' ')}</span>
+                            <span class="text-indigo-600">${percentage}%</span>
+                        </div>
+                        <div class="w-full bg-gray-200 rounded-full h-2">
+                            <div class="bg-indigo-600 h-2 rounded-full" style="width: ${percentage}%"></div>
+                        </div>
+                    </div>
+                `;
+            });
+            featureList.innerHTML = html;
+        }
+    </script>
+</body>
+</html>
